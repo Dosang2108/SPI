@@ -1,0 +1,6 @@
+INFO: [VRFC 10-2263] Analyzing Verilog file "D:/GITHUB_PROJECT/SPI/SPI.srcs/sources_1/new/SPI.v" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module spiflash
+INFO: [VRFC 10-2263] Analyzing Verilog file "D:/GITHUB_PROJECT/SPI/SPI.srcs/sources_1/new/spi_master.v" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module spi_master
+INFO: [VRFC 10-2263] Analyzing Verilog file "D:/GITHUB_PROJECT/SPI/SPI.srcs/sim_1/new/tb_spi.v" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module tb_spi

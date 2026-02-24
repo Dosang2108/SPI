@@ -1,0 +1,419 @@
+# SPI Master Controller — Design Specification
+
+## 1. Overview
+
+| Item | Value |
+|------|-------|
+| Module name | `spi_master` |
+| Language | Verilog-2001 |
+| SPI Protocol | Mode 0 (CPOL=0, CPHA=0) |
+| Data width | 8-bit |
+| Address width | 24-bit |
+| IO modes | Standard (1-bit), Dual (2-bit), Quad (4-bit) |
+| Clock | Configurable via `CLK_DIV` parameter |
+
+The `spi_master` module is a configurable SPI master controller supporting Standard, Dual, and Quad SPI transactions. It is designed to interface with SPI flash memories (e.g., W25Qxx, IS25LPxx, picoriscv spiflash model) and provides a simple command-based control interface.
+
+---
+
+## 2. Parameters
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `CLK_DIV` | 4 | SPI clock divider. $f_{spi} = \frac{f_{sys}}{2 \times CLK\_DIV}$ |
+| `DATA_WIDTH` | 8 | Data bus width (fixed at 8) |
+
+**Example:** With `sys_clk = 50 MHz` and `CLK_DIV = 2`:
+
+$$f_{spi} = \frac{50\text{ MHz}}{2 \times 2} = 12.5\text{ MHz}$$
+
+---
+
+## 3. Port Description
+
+### 3.1 System Interface
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `sys_clk` | Input | 1 | System clock |
+| `rst_n` | Input | 1 | Active-low asynchronous reset |
+
+### 3.2 Control Interface
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `start` | Input | 1 | Pulse high for 1 `sys_clk` cycle to begin transaction |
+| `cmd` | Input | 8 | SPI command byte (e.g., 0x03, 0xBB, 0xEB) |
+| `addr` | Input | 24 | 24-bit address |
+| `addr_en` | Input | 1 | Enable address phase |
+| `tx_data` | Input | 8 | Data byte to transmit |
+| `tx_en` | Input | 1 | Enable TX data phase |
+| `rx_en` | Input | 1 | Enable RX data phase |
+| `rx_len` | Input | 10 | Number of bytes to receive (1–1023) |
+| `spi_mode` | Input | 2 | IO mode: 0=Standard, 1=Dual, 2=Quad |
+| `dummy_cycles` | Input | 4 | Number of dummy clock cycles (0–15) |
+| `mode_byte` | Input | 8 | Mode byte value (for Dual/Quad commands) |
+| `mode_byte_en` | Input | 1 | Enable mode byte transmission after address |
+
+### 3.3 Status Interface
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `rx_data` | Output | 8 | Received data byte |
+| `rx_valid` | Output | 1 | High for 1 `sys_clk` cycle when `rx_data` is valid |
+| `busy` | Output | 1 | High while transaction is in progress |
+| `done` | Output | 1 | Pulsed high for 1 `sys_clk` cycle when transaction completes |
+
+### 3.4 SPI Bus Interface
+
+| Port | Direction | Width | Description |
+|------|-----------|-------|-------------|
+| `spi_csb` | Output | 1 | Chip select (active low) |
+| `spi_clk` | Output | 1 | SPI clock output |
+| `spi_io0` | Bidirectional | 1 | MOSI / IO0 |
+| `spi_io1` | Bidirectional | 1 | MISO / IO1 |
+| `spi_io2` | Bidirectional | 1 | IO2 (Quad mode only) |
+| `spi_io3` | Bidirectional | 1 | IO3 (Quad mode only) |
+
+---
+
+## 4. Architecture
+
+### 4.1 Block Diagram
+
+```
+ ┌─────────────────────────────────────────────────┐
+ │                  spi_master                      │
+ │                                                  │
+ │  ┌──────────┐   ┌──────────┐   ┌─────────────┐  │
+ │  │  Input   │   │  SPI     │   │   IO        │  │
+ │  │  Latch   │──▶│  Clock   │──▶│   Control   │──▶ spi_clk
+ │  │  Regs    │   │  Gen     │   │   (OE+Out)  │──▶ spi_csb
+ │  └──────────┘   └──────────┘   └──────┬──────┘  │
+ │       │                               │         │
+ │       ▼                               ▼         │
+ │  ┌──────────────────────────────────────────┐    │
+ │  │              Main FSM                     │   │
+ │  │                                           │   │
+ │  │  S_IDLE → S_CMD → S_ADDR → S_DUMMY       │   │
+ │  │                     ↓                     │──▶ spi_io[3:0]
+ │  │                  S_TX/S_RX → S_DONE       │   │
+ │  └──────────────────────────────────────────┘    │
+ │       │                                          │
+ │       ▼                                          │
+ │  ┌──────────┐   ┌──────────┐                     │
+ │  │ Shift    │   │ Shift    │                     │
+ │  │ Out Reg  │   │ In Reg   │──▶ rx_data/rx_valid │
+ │  └──────────┘   └──────────┘                     │
+ └─────────────────────────────────────────────────┘
+```
+
+### 4.2 Internal Modules
+
+| Block | Description |
+|-------|-------------|
+| Input Latch | Captures all control inputs on `start` pulse, holds them stable for the entire transaction |
+| SPI Clock Generator | Divides `sys_clk` by $2 \times CLK\_DIV$, generates `spi_clk_rising` and `spi_clk_falling` strobes |
+| Main FSM | 7-state machine controlling the transaction flow |
+| IO Control | Per-pin output enable (`io_oe`) and output data (`io_out`) with tri-state drivers |
+| Shift Registers | 8-bit `shift_out` for TX, 8-bit `shift_in` for RX |
+
+---
+
+## 5. SPI Clock Generation
+
+The SPI clock is generated by a divider counter running off `sys_clk`:
+
+```
+sys_clk:  _|‾|_|‾|_|‾|_|‾|_|‾|_|‾|_|‾|_|‾|_|‾|_|‾|_
+           0  1  0  1  0  1  0  1
+clk_cnt:   0     1     0     1     0     1     0     1
+spi_clk:  ____________|‾‾‾‾‾‾‾‾‾‾‾|____________|‾‾‾‾‾‾
+                       ↑                         ↑
+                   rising strobe            rising strobe
+```
+
+- `spi_clk` idles LOW (CPOL=0).
+- `spi_clk_rising` is a 1-cycle pulse on `sys_clk` when `spi_clk` transitions 0→1.
+- `spi_clk_falling` is a 1-cycle pulse on `sys_clk` when `spi_clk` transitions 1→0.
+- Clock generation is gated by `spi_clk_en`.
+
+---
+
+## 6. Finite State Machine
+
+### 6.1 State Diagram
+
+```
+         start=1
+  ┌────────────────┐
+  │                ▼
+S_IDLE ──────▶ S_CMD ──────▶ S_ADDR ──────▶ S_DUMMY ──────▶ S_RX
+                 │              │               │              │
+                 │              │               └──▶ S_DONE ◀──┘
+                 │              ├──▶ S_TX ──────────▶ S_DONE
+                 │              └──▶ S_RX ──────────▶ S_DONE
+                 ├──▶ S_TX ────────────────────────▶ S_DONE
+                 ├──▶ S_RX ────────────────────────▶ S_DONE
+                 └──▶ S_DONE
+                       │
+                       ▼
+                     S_IDLE
+```
+
+### 6.2 State Descriptions
+
+| State | Description |
+|-------|-------------|
+| **S_IDLE** | Idle. `spi_csb=1`, `spi_clk=0`. Waits for `start` pulse. Latches all inputs on `start`. |
+| **S_CMD** | Sends 8-bit command byte. Always uses Standard SPI (1-bit on IO0). Uses pre-load: `cmd[7]` is placed on MOSI before the first rising edge. |
+| **S_ADDR** | Sends 3-byte (24-bit) address. IO mode follows `spi_mode`. Optionally sends mode byte (byte_cnt=2→3) if `mode_byte_en=1`. |
+| **S_DUMMY** | Issues `dummy_cycles` clock cycles with all IOs released (hi-Z). Counted on rising edges to synchronize with flash. |
+| **S_TX** | Transmits data byte from `tx_data`. IO mode follows `spi_mode`. |
+| **S_RX** | Receives `rx_len` bytes. Samples data on rising edges (SPI Mode 0). Outputs `rx_valid` pulse for each byte. |
+| **S_DONE** | Deasserts `spi_csb`, disables clock, pulses `done`. Returns to S_IDLE. |
+
+### 6.3 Transaction Flow (Configurable)
+
+The transaction phases are controlled by enable signals:
+
+```
+CMD (always) → [ADDR] → [MODE_BYTE] → [DUMMY] → [TX | RX] → DONE
+                 ↑           ↑            ↑         ↑
+              addr_en   mode_byte_en   dummy>0   tx_en/rx_en
+```
+
+All phases are optional except CMD. The FSM evaluates enables in priority order at each transition point.
+
+---
+
+## 7. SPI Bus Timing (Mode 0)
+
+### 7.1 Command Phase
+
+Command is always sent in Standard SPI mode (1 bit per clock on IO0):
+
+```
+spi_csb: ‾‾‾\_______________________________________________/‾‾‾
+spi_clk: _____|‾‾|__|‾‾|__|‾‾|__|‾‾|__|‾‾|__|‾‾|__|‾‾|__|‾‾|____
+io0:     ─────<b7>──<b6>──<b5>──<b4>──<b3>──<b2>──<b1>──<b0>────
+              ↑pre  ↑fall  ↑fall                          ↑fall
+              load
+```
+
+- `cmd[7]` (MSB) is pre-loaded on IO0 before the first rising edge.
+- Subsequent bits are shifted out on each falling edge.
+- Flash latches data on each rising edge.
+
+### 7.2 Address Phase (Standard SPI Example)
+
+```
+spi_clk: |‾‾|__|‾‾|__|‾‾|__|‾‾|__|‾‾|__|‾‾|__|‾‾|__|‾‾|  ...
+io0:     <a23>─<a22>─<a21>─<a20>─<a19>─<a18>─<a17>─<a16>  ...
+          ↑     ↑                                    ↑
+         fall  fall                                 fall
+              Byte 0 (addr[23:16]) → Byte 1 → Byte 2
+```
+
+- Address bytes are loaded into `shift_out` at each byte boundary (rising edge after bit 8).
+- No pre-load between bytes — all bits output at falling edges.
+
+### 7.3 Dual SPI Data Phase
+
+```
+spi_clk: |‾‾|__|‾‾|__|‾‾|__|‾‾|__
+io0:     <b6>──<b4>──<b2>──<b0>──    (even bits)
+io1:     <b7>──<b5>──<b3>──<b1>──    (odd bits)
+```
+
+- 2 bits per clock cycle.
+- IO1 carries the MSB of each pair.
+
+### 7.4 Quad SPI Data Phase
+
+```
+spi_clk: |‾‾|__|‾‾|__
+io0:     <b4>──<b0>──    (bit 4, bit 0)
+io1:     <b5>──<b1>──    (bit 5, bit 1)
+io2:     <b6>──<b2>──    (bit 6, bit 2)
+io3:     <b7>──<b3>──    (bit 7, bit 3)
+```
+
+- 4 bits per clock cycle.
+- 1 byte = 2 SPI clock cycles.
+
+### 7.5 RX Data Sampling
+
+Data is sampled on the **rising edge** of `spi_clk` (SPI Mode 0):
+
+| Mode | Rising Edge Samples | Clocks per byte |
+|------|---------------------|-----------------|
+| Standard | IO1 (MISO) | 8 |
+| Dual | IO1, IO0 | 4 |
+| Quad | IO3, IO2, IO1, IO0 | 2 |
+
+---
+
+## 8. Supported Transaction Types
+
+### 8.1 Standard SPI Read (cmd 0x03)
+
+```
+| CMD 0x03 (8 clk) | ADDR 24-bit (24 clk) | DATA N bytes (8N clk) |
+| std 1-bit         | std 1-bit              | std 1-bit (MISO)     |
+```
+
+Configuration:
+```
+cmd=0x03, addr_en=1, rx_en=1, rx_len=N,
+spi_mode=0, dummy_cycles=0, mode_byte_en=0
+```
+
+### 8.2 Dual SPI Read (cmd 0xBB)
+
+```
+| CMD 0xBB (8 clk) | ADDR (12 clk) | MODE (4 clk) | DUMMY (8 clk) | DATA (4N clk) |
+| std 1-bit         | dual 2-bit     | dual 2-bit    | hi-Z           | dual 2-bit    |
+```
+
+Configuration:
+```
+cmd=0xBB, addr_en=1, rx_en=1, rx_len=N,
+spi_mode=1, dummy_cycles=8, mode_byte=0x00, mode_byte_en=1
+```
+
+### 8.3 Quad SPI Read (cmd 0xEB)
+
+```
+| CMD 0xEB (8 clk) | ADDR (6 clk) | MODE (2 clk) | DUMMY (8 clk) | DATA (2N clk) |
+| std 1-bit         | quad 4-bit    | quad 4-bit    | hi-Z           | quad 4-bit    |
+```
+
+Configuration:
+```
+cmd=0xEB, addr_en=1, rx_en=1, rx_len=N,
+spi_mode=2, dummy_cycles=8, mode_byte=0x00, mode_byte_en=1
+```
+
+### 8.4 Command Only (e.g., Power Up 0xAB, Power Down 0xB9)
+
+```
+| CMD 0xAB (8 clk) |
+| std 1-bit          |
+```
+
+Configuration:
+```
+cmd=0xAB, addr_en=0, tx_en=0, rx_en=0
+```
+
+---
+
+## 9. IO Direction Control
+
+IO tri-state is managed per-pin with `io_oe` (output enable) and `io_out`:
+
+| Phase | IO0 | IO1 | IO2 | IO3 |
+|-------|-----|-----|-----|-----|
+| S_CMD | Output (MOSI) | Hi-Z | Hi-Z | Hi-Z |
+| S_ADDR (std) | Output | Hi-Z | Hi-Z | Hi-Z |
+| S_ADDR (dual) | Output | Output | Hi-Z | Hi-Z |
+| S_ADDR (quad) | Output | Output | Output | Output |
+| S_DUMMY | Hi-Z | Hi-Z | Hi-Z | Hi-Z |
+| S_RX (std) | Output (0) | Hi-Z (input) | Hi-Z | Hi-Z |
+| S_RX (dual) | Hi-Z (input) | Hi-Z (input) | Hi-Z | Hi-Z |
+| S_RX (quad) | Hi-Z (input) | Hi-Z (input) | Hi-Z (input) | Hi-Z (input) |
+
+> **Note:** In Standard SPI RX mode, IO0 (MOSI) is actively driven LOW to ensure the flash's internal shift buffer operates correctly (`buffer = {buffer, io0}`). If IO0 were hi-Z, the flash buffer would shift in undefined values.
+
+---
+
+## 10. Timing Specifications
+
+### 10.1 Clock Cycle Counts
+
+| Phase | Standard (clk) | Dual (clk) | Quad (clk) |
+|-------|---------------|------------|------------|
+| CMD (8-bit) | 8 | 8 | 8 |
+| ADDR (24-bit) | 24 | 12 | 6 |
+| Mode byte (8-bit) | — | 4 | 2 |
+| Dummy | N | N | N |
+| Data per byte | 8 | 4 | 2 |
+
+### 10.2 Total Transaction Latency
+
+$$T_{total} = (N_{cmd} + N_{addr} + N_{mode} + N_{dummy} + N_{data}) \times \frac{2 \times CLK\_DIV}{f_{sys}}$$
+
+**Example:** Standard Read, 16 bytes, CLK_DIV=2, sys_clk=50 MHz:
+
+$$T = (8 + 24 + 0 + 0 + 128) \times \frac{4}{50\text{MHz}} = 160 \times 80\text{ns} = 12.8\text{ μs}$$
+
+### 10.3 Handshake Timing
+
+```
+sys_clk: _|‾|_|‾|_|‾|_|‾|_|‾|_|‾|_
+start:   ___|‾‾‾|_____________________
+busy:    ________|‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾|___
+done:    ________________________|‾|___
+rx_valid:____________|‾|____|‾|________
+rx_data: ────────────<D0>───<D1>───────
+```
+
+- `start` must be a single-cycle pulse.
+- `busy` goes high on the cycle after `start`, low with `done`.
+- `done` is a single-cycle pulse.
+- `rx_valid` pulses once per received byte with `rx_data` valid simultaneously.
+- All control inputs are latched on `start` and can change freely afterward.
+
+---
+
+## 11. Reset Behavior
+
+Active-low asynchronous reset (`rst_n`) initializes:
+- FSM to `S_IDLE`
+- `spi_csb = 1` (deselected)
+- `spi_clk = 0` (idle low, CPOL=0)
+- All IO output enables = 0 (hi-Z)
+- All counters and shift registers = 0
+- `busy = 0`, `done = 0`, `rx_valid = 0`
+
+---
+
+## 12. Design Decisions & Constraints
+
+1. **Command phase is always Standard SPI.** The command byte is always sent 1-bit at a time on IO0, regardless of `spi_mode`. This follows the convention of all SPI flash memories.
+
+2. **Pre-load only for first CMD bit.** The MSB of the command (`cmd[7]`) is placed on MOSI before the first SPI rising edge (SPI Mode 0 requirement). All other phases output bits at falling edges without pre-loading, preventing timing races with small `CLK_DIV` values.
+
+3. **Dummy cycles counted on rising edges.** The flash counts dummy cycles at `posedge clk`. The master counts in sync to avoid off-by-one errors that cause Z-data on the first RX byte.
+
+4. **Single-byte TX only.** The current implementation sends one `tx_data` byte. For multi-byte write operations, the controller should be extended or driven in a loop.
+
+5. **Continuous RX.** In RX mode, the master reads `rx_len` bytes consecutively with no gaps between bytes.
+
+6. **IO0 driven LOW during Standard RX.** Required by flash models that shift `buffer = {buffer, io0}` on every rising edge, even during read-back. If IO0 is floating, the flash's internal buffer gets corrupted.
+
+---
+
+## 13. Resource Estimates (Approximate)
+
+| Resource | Count |
+|----------|-------|
+| Flip-flops | ~90 |
+| LUTs | ~150 |
+| IOBs | 6 (csb, clk, io0–io3) |
+| Max frequency | > 200 MHz (typical FPGA) |
+
+---
+
+## 14. Verification Summary
+
+| Test | Description | Status |
+|------|-------------|--------|
+| Power Up (0xAB) | Command-only transaction | PASS |
+| Standard Read 0x000000 | 16 bytes, pattern 0x00–0x0F | PASS |
+| Standard Read 0x000100 | 8 bytes, inverted pattern | PASS |
+| Power cycle | Power down (0xB9) + Power up (0xAB) | PASS |
+| Read after power cycle | 4 bytes from 0x000000 | PASS |
+| Dual SPI Read (0xBB) | 16 bytes with mode byte + 8 dummy | PASS |
+| Quad SPI Read (0xEB) | 16 bytes with mode byte + 8 dummy | PASS |

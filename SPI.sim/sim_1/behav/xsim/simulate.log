@@ -1,0 +1,144 @@
+Time resolution is 1 ps
+========================================
+  SPI Master - Flash Testbench
+========================================
+
+>>> Initializing Flash Memory with Test Data <<<
+Flash memory initialized: 0x000-0x0FF = 0x00-0xFF
+                          0x100-0x1FF = inverted pattern
+
+>>> TEST 1: Power Up Flash <<<
+
+[300000] === Sending command: 0xab ===
+[971000] === Command 0xab done ===
+
+>>> TEST 2: Standard SPI Read - 16 bytes from 0x000000 <<<
+
+[1171000] === SPI Read: addr=0x000000, len=16 ===
+[4390000] RX[0] = 0x00
+[5030000] RX[1] = 0x01
+[5670000] RX[2] = 0x02
+[6310000] RX[3] = 0x03
+[6950000] RX[4] = 0x04
+[7590000] RX[5] = 0x05
+[8230000] RX[6] = 0x06
+[8870000] RX[7] = 0x07
+[9510000] RX[8] = 0x08
+[10150000] RX[9] = 0x09
+[10790000] RX[10] = 0x0a
+[11430000] RX[11] = 0x0b
+[12070000] RX[12] = 0x0c
+[12710000] RX[13] = 0x0d
+[13350000] RX[14] = 0x0e
+[13990000] RX[15] = 0x0f
+[14011000] === SPI Read done ===
+
+--- Standard SPI Read Results ---
+  [00] 0x00  (expected: 0x00)   OK
+  [01] 0x01  (expected: 0x01)   OK
+  [02] 0x02  (expected: 0x02)   OK
+  [03] 0x03  (expected: 0x03)   OK
+  [04] 0x04  (expected: 0x04)   OK
+  [05] 0x05  (expected: 0x05)   OK
+  [06] 0x06  (expected: 0x06)   OK
+  [07] 0x07  (expected: 0x07)   OK
+  [08] 0x08  (expected: 0x08)   OK
+  [09] 0x09  (expected: 0x09)   OK
+  [10] 0x0a  (expected: 0x0a)   OK
+  [11] 0x0b  (expected: 0x0b)   OK
+  [12] 0x0c  (expected: 0x0c)   OK
+  [13] 0x0d  (expected: 0x0d)   OK
+  [14] 0x0e  (expected: 0x0e)   OK
+  [15] 0x0f  (expected: 0x0f)   OK
+
+>>> TEST 3: Standard SPI Read - 8 bytes from 0x000100 <<<
+
+[14211000] === SPI Read: addr=0x000100, len=8 ===
+[17430000] RX[0] = 0xff
+[18070000] RX[1] = 0xfe
+[18710000] RX[2] = 0xfd
+[19350000] RX[3] = 0xfc
+[19990000] RX[4] = 0xfb
+[20630000] RX[5] = 0xfa
+[21270000] RX[6] = 0xf9
+[21910000] RX[7] = 0xf8
+[21931000] === SPI Read done ===
+
+--- Read from 0x100 Results ---
+  [00] 0xff  (expected: 0xff)   OK
+  [01] 0xfe  (expected: 0xfe)   OK
+  [02] 0xfd  (expected: 0xfd)   OK
+  [03] 0xfc  (expected: 0xfc)   OK
+  [04] 0xfb  (expected: 0xfb)   OK
+  [05] 0xfa  (expected: 0xfa)   OK
+  [06] 0xf9  (expected: 0xf9)   OK
+  [07] 0xf8  (expected: 0xf8)   OK
+
+>>> TEST 4: Power Down then Power Up <<<
+
+[22131000] === Sending command: 0xb9 ===
+[22811000] === Command 0xb9 done ===
+
+[23011000] === Sending command: 0xab ===
+[23691000] === Command 0xab done ===
+
+>>> TEST 5: Read after Power cycle - 4 bytes from 0x000000 <<<
+
+[23891000] === SPI Read: addr=0x000000, len=4 ===
+[27110000] RX[0] = 0x00
+[27750000] RX[1] = 0x01
+[28390000] RX[2] = 0x02
+[29030000] RX[3] = 0x03
+[29051000] === SPI Read done ===
+
+--- Verify after power cycle ---
+  [00] 0x00  (expected: 0x00)   OK
+  [01] 0x01  (expected: 0x01)   OK
+  [02] 0x02  (expected: 0x02)   OK
+  [03] 0x03  (expected: 0x03)   OK
+
+>>> TEST 6: Dual SPI Read - 16 bytes from 0x000000 <<<
+
+[29251000] === Dual SPI Read: addr=0x000000, len=16 ===
+[32150000] RX[0] = 0x00
+[32470000] RX[1] = 0x01
+[32790000] RX[2] = 0x02
+[33110000] RX[3] = 0x03
+[33430000] RX[4] = 0x04
+[33750000] RX[5] = 0x05
+[34070000] RX[6] = 0x06
+[34390000] RX[7] = 0x07
+[34710000] RX[8] = 0x08
+[35030000] RX[9] = 0x09
+[35350000] RX[10] = 0x0a
+[35670000] RX[11] = 0x0b
+[35990000] RX[12] = 0x0c
+[36310000] RX[13] = 0x0d
+[36630000] RX[14] = 0x0e
+[36950000] RX[15] = 0x0f
+[36971000] === Dual SPI Read done ===
+
+--- Dual SPI Read Results ---
+  [00] 0x00  (expected: 0x00)   OK
+  [01] 0x01  (expected: 0x01)   OK
+  [02] 0x02  (expected: 0x02)   OK
+  [03] 0x03  (expected: 0x03)   OK
+  [04] 0x04  (expected: 0x04)   OK
+  [05] 0x05  (expected: 0x05)   OK
+  [06] 0x06  (expected: 0x06)   OK
+  [07] 0x07  (expected: 0x07)   OK
+  [08] 0x08  (expected: 0x08)   OK
+  [09] 0x09  (expected: 0x09)   OK
+  [10] 0x0a  (expected: 0x0a)   OK
+  [11] 0x0b  (expected: 0x0b)   OK
+  [12] 0x0c  (expected: 0x0c)   OK
+  [13] 0x0d  (expected: 0x0d)   OK
+  [14] 0x0e  (expected: 0x0e)   OK
+  [15] 0x0f  (expected: 0x0f)   OK
+
+>>> TEST 7: Quad SPI Read - 16 bytes from 0x000000 <<<
+
+[37171000] === Quad SPI Read: addr=0x000000, len=16 ===
+[39270000] RX[0] = 0x00
+[39430000] RX[1] = 0x01
+[39590000] RX[2]
